@@ -26,6 +26,9 @@ FACADES = ("north", "east", "south", "west")
 Facade = Literal["north", "east", "south", "west"]
 
 
+DEFAULT_ROOF_ABSORPTANCE = 0.6  # mid-tone roof, used when the roof colour is unknown
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -61,11 +64,18 @@ class Envelope(_Strict):
         ge=0.1, le=0.9,
         description="Whole-window solar heat gain coefficient (0-1)",
     )
-    roof_solar_absorptance: float = Field(
-        default=0.6, ge=0.1, le=0.95,
+    roof_solar_absorptance: float | None = Field(
+        default=None, ge=0.1, le=0.95,
         description="Solar absorptance of the roof's upper surface (light ~0.3, mid ~0.6, "
-                    "dark ~0.85)",
+                    "dark ~0.85). Leave out if unknown: the simulation then assumes "
+                    "0.6 and the NCC roof-colour check is not assessed.",
     )
+
+    @property
+    def roof_absorptance(self) -> float:
+        """Value used by the simulation (the assumed default when not given)."""
+        return DEFAULT_ROOF_ABSORPTANCE if self.roof_solar_absorptance is None \
+            else self.roof_solar_absorptance
 
 
 class Systems(_Strict):

@@ -25,7 +25,7 @@ from .locations import get_location
 from .spec import FACADES, BuildingSpec
 
 RULES_PATH = Path(__file__).parent / "rules" / "ncc2022_j4.yaml"
-Status = Literal["pass", "fail", "not_applicable"]
+Status = Literal["pass", "fail", "not_applicable", "not_assessed"]
 
 
 @lru_cache(maxsize=1)
@@ -88,13 +88,19 @@ def check_compliance(spec: BuildingSpec) -> ComplianceReport:
         actual=f"R{env.roof_r:g}"))
 
     absr = r["roof_solar_absorptance_max"]
-    if zone in absr["zones"]:
-        status = _pass(env.roof_solar_absorptance <= absr["value"])
-        required = f"<= {absr['value']}"
-    else:
+    note = ""
+    if zone not in absr["zones"]:
         status, required = "not_applicable", f"no limit in climate zone {zone}"
+    else:
+        required = f"<= {absr['value']}"
+        if env.roof_solar_absorptance is None:
+            status, note = "not_assessed", "roof colour not given"
+        else:
+            status = _pass(env.roof_solar_absorptance <= absr["value"])
+    actual = ("not given" if env.roof_solar_absorptance is None
+              else f"{env.roof_solar_absorptance:g}")
     checks.append(Check(clause=absr["clause"], title=absr["title"], status=status,
-                        required=required, actual=f"{env.roof_solar_absorptance:g}"))
+                        required=required, actual=actual, note=note))
 
     ug = r["wall_glazing_u_max"]
     limit = float(ug["value"])

@@ -139,7 +139,7 @@ def _materials_and_constructions(spec: BuildingSpec) -> dict[str, Any]:
         "RoofInsulation": {"roughness": "Rough", "thermal_resistance":
                            insulation_r(env.roof_r, ROOF_FILMS_R, ROOF_FIXED_R)},
         "RoofMembrane": {"roughness": "Rough", "thermal_resistance": ROOF_MEMBRANE_R,
-                         "solar_absorptance": env.roof_solar_absorptance,
+                         "solar_absorptance": env.roof_absorptance,
                          "thermal_absorptance": 0.9},
         "PartitionAirGap": {"roughness": "Smooth", "thermal_resistance": PARTITION_AIRGAP_R},
     }

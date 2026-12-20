@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from .assessment import Assessment
 
-STATUS = {"pass": "PASS", "fail": "FAIL", "not_applicable": "n/a"}
+STATUS = {"pass": "PASS", "fail": "FAIL", "not_applicable": "n/a", "not_assessed": "not assessed"}
 
 
 def to_markdown(a: Assessment) -> str:
     s, sim, env = a.spec, a.simulation, a.spec.envelope
     e = sim.electricity_kwh
     area = sim.floor_area_m2
+    roof_colour = (f"{env.roof_absorptance:g} assumed, not given"
+                   if env.roof_solar_absorptance is None else f"{env.roof_solar_absorptance:g}")
     out = [
         f"# Building performance assessment: {s.name}",
         "",
@@ -19,7 +21,7 @@ def to_markdown(a: Assessment) -> str:
         f"footprint, {area:,.0f} m2 floor area  ",
         f"**Window-to-wall ratio:** N {s.wwr.north:.0%}, E {s.wwr.east:.0%}, "
         f"S {s.wwr.south:.0%}, W {s.wwr.west:.0%}  ",
-        f"**Fabric:** roof R{env.roof_r:g} (solar absorptance {env.roof_solar_absorptance:g}), "
+        f"**Fabric:** roof R{env.roof_r:g} (solar absorptance {roof_colour}), "
         f"walls R{env.wall_r:g}, glazing U{env.glazing_u:g} / SHGC {env.glazing_shgc:g}",
         "",
         "## Annual energy performance (EnergyPlus simulation)",

@@ -6,7 +6,8 @@ is deliberately simpler and only varies the *building fabric*:
 
 - Same geometry, glazing areas, location, schedules and services as the proposed building.
 - Roof at the J4D4(1) minimum Total R-Value; roof solar absorptance at the J4D4(2) limit
-  (0.45) where it applies, otherwise as proposed.
+  (0.45) where it applies, otherwise as proposed. If the proposed roof colour is unknown,
+  both buildings use the same assumed absorptance, so the guess cannot skew the result.
 - Walls at the J4D6(4) minimum Total R-Value for the building's overall wall fraction.
 - Glazing U-value chosen so the combined wall-glazing Total System U-Value equals the
   J4D6(1) limit (U2.0) under Specification 37 Method 2, clamped to a realistic 0.8-7.0.
@@ -48,7 +49,10 @@ def reference_spec(spec: BuildingSpec) -> BuildingSpec:
 
     roof_r = float(r["roof_total_r_min"]["by_zone"][zone])
     absorb = r["roof_solar_absorptance_max"]
-    roof_abs = float(absorb["value"]) if zone in absorb["zones"] else env.roof_solar_absorptance
+    if zone in absorb["zones"] and env.roof_solar_absorptance is not None:
+        roof_abs = float(absorb["value"])
+    else:
+        roof_abs = env.roof_absorptance
 
     _, wall_fraction = wall_glazing_u(spec)
     wall_r = wall_r_required(zone, wall_fraction)

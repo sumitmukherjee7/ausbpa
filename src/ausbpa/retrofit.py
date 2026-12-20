@@ -54,7 +54,7 @@ MEASURES: dict[str, tuple[str, Callable[[BuildingSpec], bool],
                        glazing_shgc=min(s.envelope.glazing_shgc, 0.30))),
     "cool_roof": (
         "Cool roof coating (solar absorptance 0.30)",
-        lambda s: s.envelope.roof_solar_absorptance > 0.30,
+        lambda s: s.envelope.roof_absorptance > 0.30,
         lambda s: _env(s, roof_solar_absorptance=0.30)),
     "led_lighting": (
         "LED lighting upgrade (4.5 W/m2)",

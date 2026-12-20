@@ -143,6 +143,127 @@ These numbers predate the Spec 34 infiltration change, so they will move slightl
 pattern is what matters: cooling dominates in the north, heating rises with latitude and
 altitude.
 
+## Unknown roof colour (changed after the first live agent run)
+
+The roof solar absorptance first defaulted to 0.6, which is above the J4D4(2) limit of
+0.45, so every building whose roof colour was not stated "failed" J4D4(2) because of an
+assumption. Now the field is optional:
+
+- **Not given:** the simulation assumes 0.6 and J4D4(2) is reported as *not assessed*.
+- **Reference building:** uses the same assumed value, so the guess cannot skew the
+  comparison.
+
+Lesson: a default that decides a compliance verdict should be surfaced, not hidden.
+
+## LLM client (src/ausbpa/llm/client.py)
+
+- **One client for both providers:** Groq and Gemini both offer OpenAI-compatible
+  endpoints, so the `openai` SDK with a different `base_url` covers both.
+- **Models:** `openai/gpt-oss-120b` (Groq) and `gemini-3.5-flash` (Gemini).
+  `gemini-2.5-flash` is no longer offered to new keys.
+- **Free-tier limits seen on 2026-12-21:**
+  - Groq: 100 requests/day and 8,000 tokens/minute per model (from response headers).
+  - Gemini: sends no limit headers; about 10 s per call.
+- **Replies:** temperature 0. Each reply is cached on disk by a hash of the full request,
+  so re-runs cost no quota and work offline.
+- **Pacing:** a minimum gap between calls per provider, plus the SDK's retry with back-off.
+- **Gemini 3 thought signatures:** its tool calls carry a `thought_signature` that must be
+  sent back on the next turn, so assistant messages are replayed exactly as received.
+  Fields Groq rejects (e.g. `reasoning`) are dropped.
+- **Keys:** read from `.env` by Python itself, never logged.
+  - A shell-based attempt failed because `wsl.exe` hands the command to a second shell,
+    which expanded `$GROQ_API_KEY` too early (the key arrived empty).
+
+## Agent (src/ausbpa/agent/)
+
+- **Three tools:** `assess_building`, `ask_user`, `final_answer`.
+  - `assess_building` validates the spec *and* runs only the analyses the question
+    needs, all in one call.
+  - **Why so few:** free tiers count requests. A typical task now takes 2–3 LLM calls.
+- **Validation-repair:** invalid specs return Pydantic's errors (field, problem, input) to
+  the model, which fixes the spec and calls again. Example: a WWR of 40 instead of 0.4.
+- **Defaults:** the tool reports which optional fields fell back to defaults, so the
+  answer can state its assumptions.
+- **`tool_choice="auto"`, not `"required"`:** Groq rejects the whole request (HTTP 400)
+  when gpt-oss answers in text despite `"required"`. A text reply is nudged once
+  instead, and the prompt says the user only sees `final_answer`.
+- **Fair baseline (A0):** gets the same scope prompt, but its only tool is `final_answer`.
+  - Both see the same scope, the city list, the clause IDs and the retrofit menu. The
+    only difference is access to the tools.
+- **Provenance reviewer (deterministic):**
+  - Every number in the answer must match a number in the system prompt, the user's
+    text or a tool result: within 1% or 0.05, after removing clause IDs and unit tokens.
+    Small integers (0–10) are ignored.
+  - Only two unit conversions are accepted: kWh→MWh, and fraction→percent.
+  - First draft allowed any ×100/×1000 rescaling. A test showed an invented "140"
+    passing because R1.4 was in the text, so rescaling is now restricted.
+  - **Repair round:** an answer with unsupported numbers gets one chance to fix them.
+
+## Benchmark (src/ausbpa/bench/, benchmark/tasks_v1.jsonl)
+
+- **30 tasks, 15 dev and 15 test** (types alternate between splits):
+
+  | Type | Tasks |
+  |---|---|
+  | energy | 8, one per climate zone |
+  | compliance | 8, balanced pass/fail |
+  | retrofit | 6 |
+  | missing information | 4 |
+  | out of scope | 4 (Hobart, 12 storeys, apartments, hospital) |
+
+- **Where the text comes from:** seeded random specs, rendered in three writing styles
+  (formal, conversational, bullet list).
+- **Oracle answers come from the deterministic core, never from an LLM.**
+- **Retrofit tasks are designed, not sampled.** With random buildings, "better heat pump"
+  won 5 of 6 tasks, so a model could score highly by always guessing it. The designed
+  scenarios (e.g. efficient services already installed) give four different winners.
+- **Scoring:**
+  - energy: within 10% of the simulation;
+  - compliance: correct verdict *and* exactly the failed clauses;
+  - retrofit: the best measure, or one within 5% of it;
+  - missing info / out of scope: the system must decline.
+- **Diagnostics:** exact spec extraction; unsupported numbers per answer; LLM calls and
+  tokens per task.
+- **Running:** the runner appends results task by task and resumes after interruptions
+  (e.g. an exhausted quota).
+- **Discipline:** prompts are developed on dev only; the test split runs once, with
+  prompts frozen.
+
+## What the dev split caught (before the test run)
+
+| Problem found | Fix |
+|---|---|
+| gpt-oss sent `null` for optional `final_answer` fields; Groq rejected the whole request (HTTP 400) | Optional fields accept null; a rejected tool call is shown to the model, which retries |
+| gpt-oss sometimes returned a completely empty reply after a tool result (2 of 11 answerable dev tasks lost) | Nudge once, without keeping the empty message; if still empty, resample once without the cache. A forced named tool choice is not an option on Groq: it failed to parse gpt-oss output even for "2+2" |
+| gpt-oss left stated but unneeded values (e.g. LED lighting on a compliance question) out of the spec | Prompt asks for every stated value. gpt-oss still omits some (89% exact extraction on test); answers are unaffected |
+
+Gemini's free tier turned out to be **20 requests per day per project and model** (from
+the 429 body: `GenerateRequestsPerDayPerProjectPerModel-FreeTier`, value 20). So:
+
+- the client takes a comma-separated list of keys and moves to the next on a 429;
+- the last 7 Gemini dev tasks were skipped to save quota for the test split (Gemini had
+  scored 8/8 on dev, and Groq had covered the skipped task types);
+- a transient Gemini 503 stopped the test run once; it resumed from the saved results.
+
+## Test-split results (prompts frozen, run once)
+
+The full tables are in results/results.md.
+
+| Configuration | Tasks correct |
+|---|---|
+| Gemini 3.5 Flash, LLM only | 7/15 (47%), median EUI error 13% |
+| Gemini 3.5 Flash, agent | 15/15, with 0 unsupported numbers |
+| gpt-oss-120b, LLM only | 3/15 (20%), median EUI error 146% |
+| gpt-oss-120b, agent | finishing as Groq's quota refills |
+
+What the baselines got wrong:
+- both flagged J4D6(1) on compliant facades;
+- both preferred envelope retrofits where LED lighting wins;
+- the gpt-oss baseline answered a self-contradictory request.
+
+Honest reading: the template tasks state every value, so the agent's 100% partly reflects
+easy extraction (a ceiling effect). The reviewer's repair round never fired on test.
+
 ## Known limitations (v1)
 
 - No solar admittance, shading, roof lights or floor checks; no services checks (J5–J9).

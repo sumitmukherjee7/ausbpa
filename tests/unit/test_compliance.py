@@ -38,6 +38,15 @@ def test_roof_absorptance_limit_and_zone_8_exemption():
                  "J4D4(2)").status == "not_applicable"
 
 
+def test_unknown_roof_colour_is_not_assessed_and_not_penalised_in_reference():
+    unknown = {k: v for k, v in ENV.items() if k != "roof_solar_absorptance"}
+    spec = make_spec(location="sydney", envelope=unknown)
+    c = check(check_compliance(spec), "J4D4(2)")
+    assert c.status == "not_assessed" and spec.envelope.roof_absorptance == 0.6
+    assert reference_spec(spec).envelope.roof_solar_absorptance == 0.6  # same assumption
+    assert check_compliance(spec).overall == "pass"  # unknown is not a failure
+
+
 def test_wall_glazing_u_is_area_weighted():
     # wall U = 1/2.0 = 0.5, glazing U = 4.0, WWR 0.3 everywhere -> 0.7*0.5 + 0.3*4.0 = 1.55
     spec = make_spec(wwr=uniform(0.3), envelope=ENV)
