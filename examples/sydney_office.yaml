@@ -1,0 +1,18 @@
+# A 3-storey office in Sydney (NCC climate zone 5).
+name: sydney-office
+location: sydney
+storeys: 3
+length_m: 40
+width_m: 25
+floor_to_floor_m: 3.6
+wwr: {north: 0.4, east: 0.3, south: 0.3, west: 0.3}
+envelope:
+  roof_r: 3.2        # total R-value, m2.K/W
+  wall_r: 1.4        # total R-value, m2.K/W
+  glazing_u: 4.0     # whole-window U-value, W/m2.K
+  glazing_shgc: 0.45
+systems:
+  heating_cop: 3.0
+  cooling_cop: 3.0
+  lighting_w_m2: 6.0
+  equipment_w_m2: 10.0

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run project commands inside WSL with a Linux-native virtual environment.
+# Windows Smart App Control blocks the unsigned EnergyPlus DLL on Windows itself,
+# so the project runs in WSL (Ubuntu). Usage, from a WSL shell in the repo root:
+#   bash dev pytest
+#   bash dev ausbpa assess examples/sydney_office.yaml
+set -euo pipefail
+export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-$HOME/.venvs/ausbpa}"
+cd "$(dirname "$0")"
+exec uv run "$@"

@@ -1,0 +1,51 @@
+# NCC 2022 Volume One, Section J: the subset of building-fabric Deemed-to-Satisfy (DTS)
+# provisions that AusBPA checks, for a Class 5 (office) building. National provisions only
+# (no state variations). Values transcribed from the ABCB's online NCC 2022 on 2026-12-21:
+#   Part J4:          https://ncc.abcb.gov.au/editions/ncc-2022/adopted/volume-one/j-energy-efficiency/part-j4-building-fabric
+#   Specification 37: https://ncc.abcb.gov.au/editions/ncc-2022/adopted/volume-one/j-energy-efficiency/37-calculation-u-value-and-solar-admittance
+#   Specification 34: https://ncc.abcb.gov.au/editions/ncc-2022/adopted/volume-one/j-energy-efficiency/34-modelling-parameters-j1v3
+# Every threshold carries its clause so reports can cite it. Check each value against the
+# official text before relying on it.
+
+ncc_version: "NCC 2022 Volume One (national provisions)"
+building_class: "5"
+
+roof_total_r_min:
+  clause: "J4D4(1)"
+  title: "Roof and ceiling Total R-Value"
+  by_zone: {1: 3.7, 2: 3.7, 3: 3.7, 4: 3.7, 5: 3.7, 6: 3.2, 7: 3.7, 8: 4.8}
+  heat_flow: {1: down, 2: down, 3: down, 4: down, 5: down, 6: down, 7: up, 8: up}
+
+roof_solar_absorptance_max:
+  clause: "J4D4(2)"
+  title: "Roof upper-surface solar absorptance"
+  value: 0.45
+  zones: [1, 2, 3, 4, 5, 6, 7]
+
+wall_glazing_u_max:
+  clause: "J4D6(1)"
+  title: "Wall-glazing construction Total System U-Value"
+  value: 2.0  # Class 5, all climate zones
+  method_1_clause: "S37C3"  # each aspect assessed separately
+  method_2_clause: "S37C4"  # all aspects assessed together (allows trading)
+
+wall_component_r_min:
+  clause: "J4D6(4)"
+  title: "Wall component Total R-Value"
+  wall_fraction_threshold: 0.8
+  below_threshold: 1.0  # wall < 80% of the wall-glazing construction area
+  at_or_above_threshold_by_zone: {1: 2.4, 2: 1.4, 3: 1.4, 4: 1.4, 5: 1.4, 6: 1.4, 7: 1.4, 8: 1.4}
+  table: "Table J4D6a"
+
+not_assessed:
+  - {clause: "J4D6(5)", reason: "Solar admittance of wall-glazing construction (Specification 37) is not implemented in v1"}
+  - {clause: "J4D3", reason: "Insulation installation and thermal-bridging requirements; R-values are taken as given"}
+  - {clause: "J4D5", reason: "Roof lights are not modelled"}
+  - {clause: "J4D7", reason: "Floor insulation is not assessed"}
+  - {clause: "J5-J9", reason: "Building sealing and services (HVAC, lighting, hot water, monitoring) are not assessed"}
+
+# Specification 34, Table S34C3: greenhouse gas emissions factors, kgCO2-e per GJ of
+# electricity. The ACT has no national factor (Spec 34 note), so it is null here.
+ghg_factor_kgco2e_per_gj_electricity:
+  clause: "Specification 34, Table S34C3"
+  by_state: {ACT: null, NSW: 236, NT: 162, QLD: 254, SA: 101, TAS: 44, VIC: 279, WA: 191}

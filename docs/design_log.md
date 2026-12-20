@@ -1,0 +1,153 @@
+# Design log
+
+Decisions, the reason for each, and facts checked along the way. Newest entries at the bottom
+of each section.
+
+## Environment
+
+- **Windows Smart App Control blocks unsigned executables and DLLs.** It blocked uv's
+  downloaded Python and the EnergyPlus engine (`energyplusapi.dll` from `pyenergyplus-lbnl`).
+  We did not change any security setting. Instead everything runs in **WSL (Ubuntu 26.04)**,
+  where the Linux wheel works. `bash dev <cmd>` runs a command with the project's Linux venv
+  (`~/.venvs/ausbpa`, kept on WSL's own disk for speed and so it never clashes with Windows).
+- **Engine:** `pyenergyplus-lbnl==26.1.0` (pip wheel), which bundles **EnergyPlus 25.2.0**.
+  No separate install is needed. The engine embeds its input schema, so epJSON works without
+  extra files. Verified by `scripts/smoke_energyplus.py`: a bundled US reference model was
+  converted to epJSON and simulated for a full year, and Total Site Energy from SQLite
+  matched the HTML report (317.18 GJ).
+- That smoke test first "passed" with 0 GJ because the example model has its weather-file run
+  switched off. It now forces the annual run and fails on zero energy. Lesson: assert on
+  values, not just on "no error".
+
+## Scope (one-week version)
+
+- **Building type:** NCC Class 5 office only.
+- **Geometry:** rectangular, compass-aligned footprint; 1–6 storeys.
+- **Locations:** 8 cities, one per NCC climate zone, each checked against ABCB's own climate
+  zone map service on 2026-12-21:
+
+  | Zone | City |
+  |---|---|
+  | 1 | Darwin |
+  | 2 | Brisbane |
+  | 3 | Alice Springs |
+  | 4 | Wagga Wagga |
+  | 5 | Sydney |
+  | 6 | Melbourne |
+  | 7 | Canberra |
+  | 8 | Thredbo |
+
+- **Weather:** climate.onebuilding.org "TMYx 2011–2025" EPW files, with SHA-256 checksums
+  pinned in `data/weather_checksums.json`.
+- **NCC checks:** a subset of NCC 2022 Section J Part J4 (see below). Solar admittance,
+  roof lights, floors, sealing and services are listed as "not assessed" in every report.
+
+## Modelling decisions (src/ausbpa/model.py)
+
+| Decision | Why |
+|---|---|
+| Build the model as **epJSON (a Python dict)**, not IDF text | Dict edits are safer than string templates; field names were taken from the official Energy+.idd (v25.2.0) and from a converted example |
+| **Perimeter/core zoning**: 4 perimeter zones + 1 core per storey; perimeter depth = min(4.5 m, 25% of the short side) | Standard practice for office energy models; separates solar-exposed and internal zones |
+| Paired **interzone surfaces** for partitions and intermediate floors (not adiabatic shortcuts) | Physically correct heat flow between zones; unit-tested for pairing and mirrored vertices |
+| **Strip windows** sized so window area = WWR × gross wall area exactly | Makes the NCC wall-glazing arithmetic and the simulation use the same areas |
+| Constructions: precast concrete + insulation + plasterboard walls; membrane + insulation + 150 mm concrete roof. The insulation R is set so the nominal total R (layers + ISO 6946 air films 0.17 walls / 0.14 roof) equals the spec | NCC R-values are *total* R-values including air films. EnergyPlus uses dynamic film coefficients, so simulated U differs slightly; code checks use the nominal value |
+| **Ideal loads HVAC** per zone with **electric heating/cooling at the spec's COP**, computed by EnergyPlus itself (fuel type + efficiency schedule) | No HVAC sizing or plant modelling needed; electricity end uses come straight from EnergyPlus. Fans and pumps are not modelled (documented limitation) |
+| Operation weekdays 07:00–18:00, setpoints 21/24 °C | Spec 34 reference building targets 21–24 °C |
+| **Infiltration (Spec 34 S34C2):** 0.7 ACH when no outdoor air is supplied, 0.35 ACH while the HVAC runs, in all zones | Taken directly from the reference-building rules instead of a guess |
+| Outdoor air 10 L/s/person; 10 m²/person; lighting 6 W/m² and equipment 10 W/m² by default | Typical office assumptions; defaults are visible in the spec |
+| Ground: uninsulated slab, ground temperature = annual mean of the EPW's 0.5 m ground temperatures | Simple and transparent; no detailed slab model in v1 |
+| Building object name is constant ("AusBPA Building") | The spec's label must not change the model, so the simulation cache hits whenever two specs describe the same building |
+
+## Simulation runner (src/ausbpa/simulate.py)
+
+- Each run is a separate `python -m ausbpa.simulate` subprocess, with a thread pool for
+  parallelism (default 2 workers; WSL has about 3.7 GB RAM).
+  - **Why:** EnergyPlus keeps global state in its library. A first version used
+    multiprocessing "spawn", which crashes when the caller's script lacks an
+    `if __name__ == "__main__"` guard, too fragile for scripts and agent code.
+- Results are cached by SHA-256 of (model JSON, weather file, engine version, result schema).
+- Results read from SQLite:
+  - end-use electricity from the annual utility performance table;
+  - peak demand from the hourly `Electricity:Facility` meter;
+  - heating and cooling thermal loads from ideal-loads output variables.
+- **Hand checks on the Sydney example:**
+  - heating and cooling electricity = thermal load ÷ COP 3 exactly;
+  - lighting energy matches a hand calculation from the schedule (57.06 vs 56.95 MWh).
+- **Runtime:** about 3 s for a 1-storey model, about 7 s for 3 storeys.
+
+## NCC 2022 rules encoded (src/ausbpa/rules/ncc2022_j4.yaml)
+
+Read from the ABCB's online NCC 2022 Volume One on 2026-12-21, using national clauses only.
+The ABCB page shows NSW variation tables inline; I checked the national Table J4D6a
+separately. For Class 5 its values happen to match NSW's.
+
+| Clause | Requirement (Class 5) |
+|---|---|
+| J4D4(1) | Roof Total R ≥ R3.7 (zones 1–5, heat flow down), R3.2 (zone 6, down), R3.7 (zone 7, up), R4.8 (zone 8, up) |
+| J4D4(2) | Roof solar absorptance ≤ 0.45 in zones 1–7 |
+| J4D6(1) | Wall-glazing Total System U-Value ≤ U2.0 |
+| J4D6(4) | Wall component R ≥ R1.0 if the wall is < 80% of the wall-glazing area, otherwise Table J4D6a (zone 1 R2.4, zones 2–8 R1.4) |
+| Spec 37 S37C3 / S37C4 | Method 1 assesses each aspect; Method 2 assesses all aspects together (allows trading). U = area-weighted average; wall U = 1/R |
+| Spec 34 Table S34C3 | Electricity emission factors, kgCO2-e/GJ: NSW 236, NT 162, QLD 254, SA 101, TAS 44, VIC 279, WA 191; ACT has no national factor |
+
+Correction to the original project spec: the roof clause is **J4D4**; J4D3 is the general
+thermal-construction clause.
+
+## Reference building (src/ausbpa/reference.py)
+
+- Same building, but with fabric at the DTS limits:
+  - roof at the J4D4(1) minimum;
+  - roof absorptance 0.45 (zones 1–7);
+  - walls at the J4D6(4) minimum;
+  - glazing U solved so the wall-glazing U is exactly 2.0 (Method 2), clamped to 0.8–7.0;
+  - SHGC as proposed, because solar admittance isn't modelled.
+- Only the fabric differs, so the comparison isolates fabric performance.
+- **Finding (kept as a test comment):** a Canberra building with an under-insulated roof
+  (R2.0) but better-than-reference walls and glazing used *no more* energy than the
+  reference (85.96 vs 86.03 kWh/m²). This trade-off is exactly what a performance
+  (J1V3-style) pathway allows, while the DTS roof check still fails.
+
+## Retrofits (src/ausbpa/retrofit.py)
+
+- **Measures**, each simulated on its own:
+  - roof +R2.0
+  - wall +R1.5
+  - glazing U1.8 / SHGC 0.30
+  - cool roof (absorptance 0.30)
+  - LED lighting (4.5 W/m²)
+  - HVAC COP 4.5
+- **Ranking:** by electricity saved, with no costs.
+- **Observed in Sydney (cooling-dominated):**
+  - LED lighting and HVAC efficiency save most (about 6–7% each);
+  - extra wall insulation slightly *increases* use (−0.03%), a known effect in offices
+    dominated by internal heat gains (insulation traps heat that must then be removed);
+  - roof insulation barely matters for a 3-storey building, since only the top floor sees
+    the roof.
+
+## Results so far (1-storey 20 × 20 m test office, same fabric everywhere)
+
+| City | Zone | EUI | Heating load | Cooling load |
+|---|---|---|---|---|
+| Darwin | 1 | 137.1 | 0.0 | 223.9 |
+| Brisbane | 2 | 78.5 | 1.3 | 46.8 |
+| Alice Springs | 3 | 83.3 | 2.2 | 60.6 |
+| Wagga Wagga | 4 | 77.0 | 32.6 | 11.1 |
+| Sydney | 5 | 71.8 | 6.8 | 21.3 |
+| Melbourne | 6 | 79.5 | 48.0 | 3.1 |
+| Canberra | 7 | 84.4 | 63.7 | 2.1 |
+| Thredbo | 8 | 104.3 | 125.4 | 0.2 |
+
+All values are in kWh/m²·yr; heating and cooling loads are thermal.
+
+These numbers predate the Spec 34 infiltration change, so they will move slightly. The
+pattern is what matters: cooling dominates in the north, heating rises with latitude and
+altitude.
+
+## Known limitations (v1)
+
+- No solar admittance, shading, roof lights or floor checks; no services checks (J5–J9).
+- Ideal-loads HVAC: no fans or pumps, so total energy is understated. Proposed and
+  reference are treated identically.
+- Own schedules rather than Specification 35 profiles; reference services equal the
+  proposed services.
+- Rectangular, compass-aligned offices of 1–6 storeys only; 8 fixed locations.
