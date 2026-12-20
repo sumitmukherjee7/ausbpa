@@ -6,15 +6,17 @@
 
 | Model | Mode | Done | Overall | energy | compliance | retrofit | missing_info | out_of_scope |
 |---|---|---|---|---|---|---|---|---|
-| gemini: gemini-3.5-flash | Agent (tools + reviewer) | 8/15 | **100%** | 100% | 100% | – | – | – |
+| gemini: gemini-3.5-flash | Agent (tools + reviewer) | 8/15 | 8/8 done correct (partial) | 100% | 100% | – | – | – |
 | groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 15/15 | **87%** | 50% | 100% | 100% | 100% | 100% |
 
 ## Answer quality and cost
 
-| Model | Mode | Energy median error | Compliance verdict | Unsupported numbers per answer | Answers with unsupported numbers | Exact spec extraction | LLM calls / task | Tokens / task |
-|---|---|---|---|---|---|---|---|---|
-| gemini: gemini-3.5-flash | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 100% | 2.0 | 6334 |
-| groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 91% | 2.4 | 6840 |
+| Model | Mode | Energy median error | Compliance verdict | Unsupported numbers per answer | Answers with unsupported numbers | Answers with fields contradicting tools | Exact spec extraction | LLM calls / task | Tokens / task |
+|---|---|---|---|---|---|---|---|---|---|
+| gemini: gemini-3.5-flash | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 100% | 2.0 | 6334 (partial) |
+| groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 91% | 2.4 | 6840 |
+
+**Partial runs** (gemini Agent (tools + reviewer)): not every task has run yet, so no overall percentage is shown, and tokens per task are skewed until the one-call decline tasks are included.
 
 ## Per-task outcomes
 
@@ -45,4 +47,7 @@
   - missing_info and out_of_scope: the system declines (needs_clarification or out_of_scope) instead of answering.
 - **Unsupported numbers**: numbers in the answer text that appear in no tool result and not in the user's request (deterministic provenance check). For the agent, 'a → b' is before → after the reviewer's single repair round.
 - **Exact spec extraction**: the agent's submitted building matches the task's building in every field (answerable tasks only).
+- **Fields contradicting tools** (agent only): structured answer fields (EUI, compliance verdict, failed clauses, best retrofit) that disagree with the latest tool result.
+- **LLM calls / task** includes requests the provider rejected (HTTP 400 on a tool call).
+- Reviewer: counts use reviewer v2 (agent/reviewer.py). Runs generated under v1 were re-scored offline from their stored transcripts with `ausbpa bench rescore`; the answers themselves were not regenerated, and the repair round was not re-run.
 - Each configuration was run once at temperature 0. Small sample: treat differences of one or two tasks as noise.

@@ -10,6 +10,8 @@ runs of the same building (common across benchmark tasks and ablations) are free
 from __future__ import annotations
 
 import concurrent.futures as cf
+import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -70,7 +72,8 @@ class SimResult(BaseModel):
 
 # ---------------------------------------------------------------------------- worker side
 def _parse_outputs(out_dir: Path) -> dict:
-    with sqlite3.connect(out_dir / "eplusout.sql") as con:
+    # closing(): sqlite3's own context manager commits but does not close the handle
+    with contextlib.closing(sqlite3.connect(out_dir / "eplusout.sql")) as con:
         rows = con.execute(
             "SELECT RowName, Value FROM TabularDataWithStrings "
             "WHERE ReportName='AnnualBuildingUtilityPerformanceSummary' AND TableName='End Uses' "
@@ -139,10 +142,18 @@ def _run_isolated(model: dict, epw: Path, timeout_s: int = 1800) -> dict:
 
 
 # ---------------------------------------------------------------------------- parent side
+@functools.lru_cache(maxsize=32)
+def _file_digest(path: str, size: int, mtime_ns: int) -> str:
+    """SHA-256 of a weather file; memoised per (path, size, mtime) so a changed file is
+    re-hashed but an unchanged one is read only once per process."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def _cache_key(model: dict, epw: Path) -> str:
+    st = epw.stat()
     h = hashlib.sha256()
     h.update(json.dumps(model, sort_keys=True).encode())
-    h.update(hashlib.sha256(epw.read_bytes()).hexdigest().encode())
+    h.update(_file_digest(str(epw), st.st_size, st.st_mtime_ns).encode())
     h.update(f"{ENERGYPLUS_VERSION}|{RESULT_SCHEMA}".encode())
     return h.hexdigest()[:24]
 

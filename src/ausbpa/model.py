@@ -29,6 +29,11 @@ ENERGYPLUS_VERSION = "25.2"
 
 # Standard surface air-film resistances (m2.K/W), ISO 6946 style.
 WALL_FILMS_R = 0.13 + 0.04  # inside (horizontal heat flow) + outside
+# Simplification: one roof film value for every zone, taken for upward heat flow (inside
+# 0.10 + outside 0.04). NCC J4D4(1) states the roof Total R-Value for *downward* heat flow
+# in zones 1-6 (ISO 6946 inside film 0.17), so there the insulation layer is R0.07 thicker
+# than strictly required. Measured effect on the 8 benchmark energy tasks: at most 0.02%
+# EUI (design_log.md). Kept to avoid invalidating cached simulations and oracle answers.
 ROOF_FILMS_R = 0.10 + 0.04  # inside (upward heat flow) + outside
 
 # Fixed (non-insulation) layers: name -> (thickness m, conductivity W/m.K, density, specific heat)

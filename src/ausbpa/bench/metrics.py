@@ -60,6 +60,7 @@ def score(task: dict, result: dict) -> dict:
         s["spec_exact"] = spec_matches(task["spec"], (result.get("specs") or [None])[-1])
     s["unsupported_initial"] = len(result.get("unsupported_numbers_initial", []))
     s["unsupported_final"] = len(result.get("unsupported_numbers_final", []))
+    s["inconsistent_final"] = len(result.get("inconsistent_fields_final", []))
     return s
 
 
@@ -93,6 +94,9 @@ def aggregate(records: list[dict]) -> dict:
             [r["score"]["unsupported_final"] for r in answered]),
         "answers_with_unsupported_final": _mean(
             [r["score"]["unsupported_final"] > 0 for r in answered]),
+        "answers_with_field_contradictions": _mean(
+            [r["score"].get("inconsistent_final", 0) > 0 for r in answered
+             if r["result"].get("mode") == "agent"]),
         "spec_exact": _mean(spec_flags),
         "llm_calls_per_task": _mean([x["llm_calls"] for x in res]),
         "tokens_per_task": _mean([x["prompt_tokens"] + x["completion_tokens"] for x in res]),

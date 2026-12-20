@@ -128,20 +128,19 @@ thermal-construction clause.
 
 | City | Zone | EUI | Heating load | Cooling load |
 |---|---|---|---|---|
-| Darwin | 1 | 137.1 | 0.0 | 223.9 |
-| Brisbane | 2 | 78.5 | 1.3 | 46.8 |
-| Alice Springs | 3 | 83.3 | 2.2 | 60.6 |
-| Wagga Wagga | 4 | 77.0 | 32.6 | 11.1 |
-| Sydney | 5 | 71.8 | 6.8 | 21.3 |
-| Melbourne | 6 | 79.5 | 48.0 | 3.1 |
-| Canberra | 7 | 84.4 | 63.7 | 2.1 |
-| Thredbo | 8 | 104.3 | 125.4 | 0.2 |
+| Darwin | 1 | 136.7 | 0.0 | 222.8 |
+| Brisbane | 2 | 78.2 | 1.5 | 45.8 |
+| Alice Springs | 3 | 83.1 | 2.5 | 59.5 |
+| Wagga Wagga | 4 | 77.7 | 35.0 | 10.8 |
+| Sydney | 5 | 72.0 | 7.7 | 21.0 |
+| Melbourne | 6 | 80.2 | 50.2 | 2.9 |
+| Canberra | 7 | 85.3 | 66.7 | 1.9 |
+| Thredbo | 8 | 105.3 | 128.6 | 0.2 |
 
-All values are in kWh/m²·yr; heating and cooling loads are thermal.
-
-These numbers predate the Spec 34 infiltration change, so they will move slightly. The
-pattern is what matters: cooling dominates in the north, heating rises with latitude and
-altitude.
+All values are in kWh/m²·yr; heating and cooling loads are thermal. Refreshed on
+2026-12-21 with the current model (Spec 34 infiltration); the building is the one in
+`tests/physics/test_physics.py`. Cooling dominates in the north; heating rises with
+latitude and altitude.
 
 ## Unknown roof colour (changed after the first live agent run)
 
@@ -258,11 +257,43 @@ The full tables are in results/results.md.
 
 What the baselines got wrong:
 - both flagged J4D6(1) on compliant facades;
-- both preferred envelope retrofits where LED lighting wins;
+- both chose an envelope retrofit (glazing or roof insulation) in all three test
+  scenarios, where the simulation's winners were LED lighting twice (in scenarios
+  designed with efficient heat pumps or old 10 W/m² lighting) and wall insulation once;
 - the gpt-oss baseline answered a self-contradictory request.
 
 Honest reading: the template tasks state every value, so the agent's 100% partly reflects
 easy extraction (a ceiling effect). The reviewer's repair round never fired on test.
+
+## Independent review (2026-12-21): what held up and what changed
+
+An independent read-only review raised the points below. Each one was checked against the
+code and the stored run logs before anything was changed.
+
+| # | Point | Verdict | What was done |
+|---|---|---|---|
+| 1 | Empty or plain-text reply after the nudge ends as "answered" and skips the reviewer | **Confirmed** in code (`loop.py`); in the logs only the two pre-fix dev records (Groq T05/T07), never on the test split | Empty after nudge and resample → `no_answer`. Plain text is reviewed like a `final_answer`; if the review fails, the model is asked to call `final_answer` |
+| 2a | System prompt in the ledger makes example numbers count as sources | **Confirmed** ("40% means 0.4" put 40 and 0.4 in the ledger) | Ledger uses `PROMPT_FACTS` (NCC edition, scope limits, defaults, retrofit parameters) instead of the prompt text |
+| 2b | Any fraction validates its ×100 anywhere | **Confirmed** | Fraction→percent only when the answer writes "%"; kWh→MWh only with "MWh"; a percent stated in a source may be restated as a fraction. That last rule was added after v2 flagged gpt-oss restating the user's "40%" as "0.40" |
+| 2c | Signs ignored; small integers skipped; only `eui_kwh_m2` cross-checked | **Confirmed** | Explicit signs must match. Small integers are checked when a unit follows. Field consistency covers EUI, verdict, failed clauses and best retrofit (ties within 1%). Signs expressed in words remain unchecked (documented) |
+| 3 | Reference building vs per-facade J4D6(4); clamp not noted | **Confirmed, and wider**: the reference failed its own checks for 24 of 30 benchmark buildings (per-facade wall R; glazing U rounded *up* past U2.0; unknown roof colour set to a non-compliant 0.6) | Strictest per-facade wall R; glazing U rounded down; unknown roof colour stays unknown in both buildings; clamping noted in the comparison. A test checks the reference over 330 buildings. No benchmark run requested the reference analysis, so no result changed |
+| 4 | Roof air films use the upward value in all zones | **Confirmed** | Measured: per-zone films change the 8 energy-task EUIs by at most 0.02%. Kept as a documented simplification (`model.py`), because changing it invalidates every cached simulation and oracle for no material gain |
+| 5 | Rejected tool calls not counted as LLM calls | **Confirmed** (Groq baseline T30: 1 rejection, `llm_calls` = 1) | Rejected requests now count. Stored runs corrected offline (`llm_calls += tool_rejections`) |
+| 6a | `defaults_used` shows `None` for the roof colour | **Confirmed** | **Deferred.** It changes what the model sees, so it would alter the remaining Groq test tasks mid-run. Change it after the run (or before any re-run) |
+| 6b | Report uses `specs[-1]` | Intentional: the last *valid* spec is the corrected one after a clarification | The report now says so when several buildings were assessed |
+| 6c | `max_retries=6` stalls on daily 429s | **Confirmed** | SDK retries cut to 2. A daily quota moves to the next key at once; per-minute limits wait the suggested delay; 5xx gets spaced retries (the earlier Gemini 503 stop) |
+| 6d | sqlite handle not closed; weather file re-hashed | **Confirmed**, harmless in practice | `contextlib.closing`; memoised weather-file hash (cache keys unchanged) |
+| 6e | `out/sydney_office.md` stale | **Confirmed** (git-ignored) | Regenerated |
+| R1 | Partial Groq run shown as bold 100% | **Confirmed** | Partial runs show "k/n done correct (partial)", with a note on skewed tokens |
+| R2 | Retrofit finding too broad | **Confirmed** | Reworded to what the scenarios show, including how they were designed |
+| R3 | Version and portability wording; `python-preference` | **Confirmed** | README states both versions and gives non-Windows instructions. `only-system` moved from `pyproject.toml` into the `dev` wrapper |
+| R4 | Stale 8-zone table | **Confirmed** (it was caveated) | Refreshed from cached simulations |
+
+**Re-scoring:** stored runs were re-scored offline with reviewer v2 (`ausbpa bench
+rescore`), with no LLM calls. No task outcome changed.
+- Both agents: 0 unsupported numbers and 0 field contradictions.
+- Baselines: 3.3 (Gemini) and 4.9 (gpt-oss) unsourced numbers per answer.
+- The answers themselves were not regenerated, and the repair round was not re-run.
 
 ## Known limitations (v1)
 

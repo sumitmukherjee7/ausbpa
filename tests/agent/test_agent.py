@@ -70,7 +70,7 @@ def test_invalid_spec_is_repaired_then_answered():
         [assess_call(bad)],
         [assess_call(RAW_SPEC)],
         [("final_answer", {"status": "answered", "ncc_fabric_compliant": False,
-                           "failed_clauses": ["J4D4(1)", "J4D4(2)"],
+                           "failed_clauses": ["J4D4(1)"],
                            "message": "Fails J4D4(1): roof R3.2 is below the R3.7 minimum."})],
     ])
     result = run(TASK, llm)
@@ -129,14 +129,70 @@ def test_number_extraction_skips_clauses_and_units():
     assert extract_numbers(text) == [2.0, 1.4, 15725.0, 3000.0]
 
 
-def test_number_matching_allows_rounding_and_unit_scaling():
+def test_number_matching_allows_rounding_and_marked_unit_conversions():
     ledger = {77.04, 15725.4, 0.068}
     assert is_supported(77.0, ledger) and is_supported(77, ledger)
-    assert is_supported(15.7, ledger)  # MWh
-    assert is_supported(6.8, ledger)  # percent of a fraction
+    assert is_supported(15.7, ledger, mega=True)  # "15.7 MWh"
+    assert not is_supported(15.7, ledger)  # a bare 15.7 is not 15,725 kWh
+    assert is_supported(6.8, ledger, percent=True)  # "6.8%" of a fraction
+    assert not is_supported(6.8, ledger)
     assert not is_supported(81.0, ledger)
     assert not is_supported(140.0, {1.4})  # no arbitrary rescaling
     assert unsupported_numbers("3 storeys, EUI 77.0 and 99.9", ledger) == [99.9]
+    assert unsupported_numbers("saves 15.7 MWh and 6.8%", ledger) == []
+    assert unsupported_numbers("about 30% of the roof", {0.3}) == []
+    assert unsupported_numbers("about 30 kWh/m2", {0.3}) == [30.0]  # not a percent
+    from ausbpa.agent.reviewer import ledger_from
+
+    stated = ledger_from(["north 40% glazed; walls R1.4; 55 kWh"])
+    assert unsupported_numbers("north WWR 0.40", stated) == []  # the user's own 40%
+    assert unsupported_numbers("SHGC 0.55", stated) == [0.55]  # 55 kWh is not a percent
+
+
+def test_signs_and_small_numbers_with_units_are_checked():
+    ledger = {-15.0, 8.2}
+    assert unsupported_numbers("energy changes by -15%", ledger) == []
+    assert unsupported_numbers("energy changes by +15%", ledger) == [15.0]
+    assert unsupported_numbers("it saves 15%", ledger) == []  # unsigned: magnitude only
+    assert unsupported_numbers("a 3-storey office in zone 5", set()) == []
+    assert unsupported_numbers("uses 7 kWh/m2 for heating", set()) == [7.0]
+    assert unsupported_numbers("range R3.2-R3.7", {3.2, 3.7}) == []  # a dash, not a sign
+
+
+def test_prompt_examples_are_not_in_the_ledger():
+    from ausbpa.agent.prompts import AGENT_SYSTEM, PROMPT_FACTS
+    from ausbpa.agent.reviewer import review
+
+    assert "40% means 0.4" in AGENT_SYSTEM and 40.0 not in PROMPT_FACTS
+    r = review({"status": "answered", "message": "EUI is 40 kWh/m2; storey height 3.6 m"},
+               "An office.", [], facts=PROMPT_FACTS)
+    assert r.unsupported == [40.0]  # 3.6 m is a stated default, 40 is not a fact
+
+
+def test_contradicting_fields_trigger_a_repair():
+    llm = FakeLLM([
+        [assess_call(RAW_SPEC)],
+        [("final_answer", {"status": "answered", "ncc_fabric_compliant": True,
+                           "failed_clauses": [], "message": "It passes."})],
+        [("final_answer", {"status": "answered", "ncc_fabric_compliant": False,
+                           "failed_clauses": ["J4D4(1)"], "message": "Fails J4D4(1)."})],
+    ])
+    result = run(TASK, llm)
+    assert result.repaired and result.status == "answered"
+    assert any("ncc_fabric_compliant" in x for x in result.inconsistent_fields_initial)
+    assert result.inconsistent_fields_final == []
+    assert "contradict the tool results" in llm.sent[2][-1]["content"]
+
+
+def test_fields_without_supporting_analysis_are_flagged():
+    from ausbpa.agent.reviewer import field_issues
+
+    issues = field_issues({"eui_kwh_m2": 80, "best_retrofit": "cool_roof"},
+                          [{"ok": True, "ncc_compliance": {"overall": "pass", "checks": []}}])
+    assert len(issues) == 2
+    ranked = [{"measure": "led_lighting", "saving_kwh": 100.0},
+              {"measure": "cool_roof", "saving_kwh": 99.5}]  # within 1%: a tie
+    assert field_issues({"best_retrofit": "cool_roof"}, [{"ok": True, "retrofits": ranked}]) == []
 
 
 def test_replayed_messages_keep_gemini_signatures_and_drop_extras():
@@ -188,6 +244,32 @@ def test_optional_answer_fields_accept_null():
     assert None in props["best_retrofit"]["enum"]
 
 
+def test_empty_after_resample_is_no_answer_not_answered():
+    llm = FakeLLM([[assess_call(RAW_SPEC)], [], [], []])
+    result = run(TASK, llm)
+    assert result.status == "no_answer" and result.answer == {}
+    assert llm.refreshes == 1
+
+
+def test_plain_text_answers_are_reviewed():
+    class TextThenTool(FakeLLM):
+        def chat(self, messages, tools=None, tool_choice=None, refresh=False):
+            if self.script and self.script[0] == "TEXT":
+                self.script.pop(0)
+                self.sent.append(json.loads(json.dumps(messages)))
+                msg = {"role": "assistant", "content": "The EUI is 123.4 kWh/m2."}
+                reply = Reply(msg, {"prompt_tokens": 1, "completion_tokens": 1}, 0.0, False)
+                self.usage.add(reply)
+                return reply
+            return super().chat(messages, tools, tool_choice, refresh)
+
+    llm = TextThenTool([[assess_call(RAW_SPEC)], "TEXT", "TEXT",
+                        [("final_answer", {"status": "answered", "message": "Fails J4D4(1)."})]])
+    result = run(TASK, llm)
+    assert result.unsupported_numbers_initial == [123.4] and result.repaired
+    assert result.answer_source == "final_answer" and result.unsupported_numbers_final == []
+
+
 def test_empty_replies_are_nudged_then_resampled():
     llm = FakeLLM([
         [assess_call(RAW_SPEC)],
@@ -215,3 +297,81 @@ def test_extra_api_keys_are_listed_in_order_without_duplicates(monkeypatch):
     llm.spec = type(llm.spec)(llm.spec.base_url, "AUSBPA_FAKE_KEY", "m", 0.0)
     assert llm._next_key() and llm._next_key() and not llm._next_key()
     assert llm._key_index == 2
+
+
+# ----------------------------------------------------------------------------- client
+def _client_with(monkeypatch, errors_by_key):
+    """An LLM whose requests raise the given errors, one list per key, then succeed."""
+    import types
+
+    import ausbpa.llm.client as client_mod
+    from ausbpa.llm.client import LLM
+
+    monkeypatch.setattr(client_mod.time, "sleep", lambda s: sleeps.append(s))
+    sleeps: list[float] = []
+    monkeypatch.setenv("AUSBPA_FAKE_KEY", "k1")
+    monkeypatch.setenv("AUSBPA_FAKE_KEYS", "k2")
+    llm = LLM("gemini", use_cache=False)
+    llm.spec = type(llm.spec)(llm.spec.base_url, "AUSBPA_FAKE_KEY", "m", 0.0)
+    ok = types.SimpleNamespace(
+        choices=[types.SimpleNamespace(message=types.SimpleNamespace(
+            model_dump=lambda exclude_none=True: {"role": "assistant", "content": "ok"}))],
+        usage=types.SimpleNamespace(prompt_tokens=3, completion_tokens=1))
+    queues = [list(e) for e in errors_by_key]
+
+    def create(**kwargs):
+        q = queues[llm._key_index]
+        if q:
+            raise q.pop(0)
+        return ok
+
+    fake = types.SimpleNamespace(chat=types.SimpleNamespace(
+        completions=types.SimpleNamespace(create=create)))
+    monkeypatch.setattr(llm, "_get_client", lambda: fake)
+    return llm, sleeps
+
+
+def _http_error(cls, status, body):
+    """An openai SDK status error, built from the SDK's own HTTP library (httpx2 in
+    openai 3.x, httpx before that)."""
+    try:
+        import httpx2 as http
+    except ImportError:  # older openai releases
+        import httpx as http
+
+    req = http.Request("POST", "https://example.invalid")
+    return cls("error", response=http.Response(status, request=req), body=body)
+
+
+def test_daily_quota_moves_to_the_next_key_without_waiting(monkeypatch):
+    import openai
+
+    daily = _http_error(openai.RateLimitError, 429, {"details": [
+        {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]})
+    llm, sleeps = _client_with(monkeypatch, [[daily], []])
+    assert llm.chat([{"role": "user", "content": "hi"}]).content == "ok"
+    assert llm._key_index == 1 and sleeps == []
+
+
+def test_per_minute_limit_waits_for_the_suggested_delay(monkeypatch):
+    import openai
+
+    minute = _http_error(openai.RateLimitError, 429,
+                         {"message": "Rate limit reached ... Please try again in 5.1s."})
+    llm, sleeps = _client_with(monkeypatch, [[minute], []])
+    assert llm.chat([{"role": "user", "content": "hi"}]).content == "ok"
+    assert llm._key_index == 0 and sleeps == [5.1]
+
+
+def test_rejected_requests_count_as_calls(monkeypatch):
+    import openai
+
+    from ausbpa.llm import ToolCallRejected
+
+    bad = _http_error(openai.BadRequestError, 400, {"code": "tool_use_failed"})
+    llm, _ = _client_with(monkeypatch, [[bad]])
+    try:
+        llm.chat([{"role": "user", "content": "hi"}])
+    except ToolCallRejected:
+        pass
+    assert llm.usage.calls == 1 and llm.usage.rejected_calls == 1

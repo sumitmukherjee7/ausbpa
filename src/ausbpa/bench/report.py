@@ -38,26 +38,38 @@ def build(split: str = "test") -> str:
         "| Model | Mode | Done | Overall | " + " | ".join(TYPES) + " |",
         "|---|---|---|---|" + "---|" * len(TYPES),
     ]
+    partial = []
     for prov, model, mode, agg, n in runs:
-        out.append(f"| {prov}: {model} | {MODES[mode]} | {n}/{len(tasks)} | "
-                   f"**{_pct(agg['success'])}** | "
+        if n < len(tasks):  # unfinished run: no headline percentage
+            partial.append(f"{prov} {MODES[mode]}")
+            overall = f"{round(agg['success'] * n)}/{n} done correct (partial)"
+        else:
+            overall = f"**{_pct(agg['success'])}**"
+        out.append(f"| {prov}: {model} | {MODES[mode]} | {n}/{len(tasks)} | {overall} | "
                    + " | ".join(_pct(agg["by_type"].get(k)) for k in TYPES) + " |")
     out += [
         "", "## Answer quality and cost", "",
         "| Model | Mode | Energy median error | Compliance verdict | Unsupported numbers "
-        "per answer | Answers with unsupported numbers | Exact spec extraction | "
-        "LLM calls / task | Tokens / task |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "per answer | Answers with unsupported numbers | Answers with fields contradicting "
+        "tools | Exact spec extraction | LLM calls / task | Tokens / task |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for prov, model, mode, agg, _ in runs:
+    for prov, model, mode, agg, n in runs:
         unsup = _num(agg["unsupported_per_answer_final"])
         if mode == "agent" and agg["unsupported_per_answer_initial"] is not None:
             unsup = f"{_num(agg['unsupported_per_answer_initial'])} → {unsup}"
         out.append(
             f"| {prov}: {model} | {MODES[mode]} | {_pct(agg['energy_median_ape'])} | "
             f"{_pct(agg['compliance_verdict'])} | {unsup} | "
-            f"{_pct(agg['answers_with_unsupported_final'])} | {_pct(agg['spec_exact'])} | "
-            f"{_num(agg['llm_calls_per_task'])} | {_num(agg['tokens_per_task'], 0)} |")
+            f"{_pct(agg['answers_with_unsupported_final'])} | "
+            f"{_pct(agg['answers_with_field_contradictions'])} | {_pct(agg['spec_exact'])} | "
+            f"{_num(agg['llm_calls_per_task'])} | {_num(agg['tokens_per_task'], 0)}"
+            f"{' (partial)' if n < len(tasks) else ''} |")
+    if partial:
+        out += ["", "**Partial runs** (" + ", ".join(partial) + "): not every task has run "
+                "yet, so no overall percentage is shown, and tokens per task are skewed "
+                "until the one-call decline tasks are included."]
+
     # per-task outcomes: one column per configuration
     per_run = []
     for path in sorted(RUNS_DIR.glob(f"*_{split}.jsonl")):
@@ -107,6 +119,14 @@ def build(split: str = "test") -> str:
         "agent, 'a → b' is before → after the reviewer's single repair round.",
         "- **Exact spec extraction**: the agent's submitted building matches the task's "
         "building in every field (answerable tasks only).",
+        "- **Fields contradicting tools** (agent only): structured answer fields (EUI, "
+        "compliance verdict, failed clauses, best retrofit) that disagree with the latest "
+        "tool result.",
+        "- **LLM calls / task** includes requests the provider rejected (HTTP 400 on a tool "
+        "call).",
+        "- Reviewer: counts use reviewer v2 (agent/reviewer.py). Runs generated under v1 "
+        "were re-scored offline from their stored transcripts with `ausbpa bench rescore`; "
+        "the answers themselves were not regenerated, and the repair round was not re-run.",
         "- Each configuration was run once at temperature 0. Small sample: treat "
         "differences of one or two tasks as noise.",
         "",

@@ -24,7 +24,7 @@ plain-language request
         ▼
   BuildingSpec (Pydantic) ── invalid? errors go back to the model, which repairs the spec
         │
-        ├── EnergyPlus 25.2: perimeter/core zones, ideal-loads HVAC, TMYx weather, 8 NCC zones
+        ├── EnergyPlus 25.2.0: perimeter/core zones, ideal-loads HVAC, TMYx weather, 8 zones
         ├── NCC 2022 J4 checks: J4D4(1)-(2) roof, J4D6(1) wall-glazing U (Spec 37), J4D6(4)
         ├── DTS reference building (fabric at the code minimum) + Spec 34 emission factors
         └── retrofit ranking (6 measures, each simulated)
@@ -60,10 +60,17 @@ every task it completed was correct (see results.md for its progress).
 2. **Code checks need arithmetic.** Both baselines failed compliant facades on J4D6(1).
    That check is an area-weighted U-value across wall and glass, which can't be judged
    by eye. The agent got every verdict and clause list right.
-3. **Retrofit intuition is often wrong for offices.** Both baselines recommended the
-   textbook envelope upgrades (glazing, roof insulation). The simulations show that in
-   offices dominated by internal gains, LED lighting usually saves the most. Caveat: the
-   model has no fan energy, which slightly favours lighting.
+3. **Retrofit rules of thumb miss the specifics.** In the three test scenarios, both
+   baselines recommended a textbook envelope upgrade every time (glazing or roof
+   insulation). The simulations ranked LED lighting first in two of them and wall
+   insulation in the third (T20, Thredbo).
+   - The two LED wins reflect how the scenarios were designed: one building already had
+     efficient heat pumps (so that upgrade wasn't offered), and the other had old
+     10 W/m² lighting. It is not a general rule.
+   - Across all six retrofit scenarios (dev and test), four different measures came out
+     on top.
+   - Model caveats: no fan energy, and lights stay at 10% outside working hours. Both
+     favour lighting measures.
 4. **Declining works.** Both agents declined every missing-information and out-of-scope
    request. The gpt-oss baseline answered a self-contradictory description anyway.
 5. **Grounding costs tokens.** The agent used 1.7–2.9 LLM calls and about 3.5× the
@@ -79,9 +86,11 @@ every task it completed was correct (see results.md for its progress).
 
 ## Quick start
 
-EnergyPlus ships inside the `pyenergyplus-lbnl` wheel, so no separate install is needed.
-On this Windows machine everything runs in WSL (Ubuntu). `bash dev …` runs a command in
-the project's environment (it wraps `uv run`).
+EnergyPlus ships inside the `pyenergyplus-lbnl` 26.1.0 wheel (which bundles EnergyPlus
+25.2.0), so no separate install is needed. On Linux or macOS, run the commands below with
+`uv run …` instead of `bash dev …`. On Windows, use WSL (Ubuntu): Windows Smart App
+Control can block the engine's unsigned DLL. `bash dev …` is a small wrapper around
+`uv run` that keeps the virtual environment on the Linux file system.
 
 ```bash
 bash dev python scripts/download_weather.py      # one-off: 8 EPW files (~13 MB)

@@ -3,8 +3,11 @@ LLM-only baseline get exactly the same information; only the "how to work" part 
 
 from __future__ import annotations
 
+import re
+
 from ..locations import LOCATIONS
 from ..retrofit import MEASURES
+from ..spec import DEFAULT_ROOF_ABSORPTANCE, BuildingSpec, Systems
 
 _CITIES = ", ".join(f"{k} (zone {v.ncc_zone})" for k, v in LOCATIONS.items())
 _MEASURES = "; ".join(f"{k}: {d}" for k, (d, _, _) in MEASURES.items())
@@ -61,3 +64,18 @@ You have no simulation or code-checking tools. Answer from your own expertise, g
 your best estimates, and finish by calling final_answer (do not reply in plain text). \
 If a required input is missing or contradictory, use status needs_clarification; if out \
 of scope, use out_of_scope."""
+
+
+def _prompt_facts() -> list[float]:
+    """Numbers the prompts state as facts that an answer may quote: the NCC edition, scope
+    limits, default inputs and retrofit parameters. Illustrative examples in the prompt
+    (such as "40% means 0.4") are deliberately left out of the reviewer's ledger."""
+    facts = [2022.0, 1.0, 6.0, 10.0, 120.0, DEFAULT_ROOF_ABSORPTANCE,
+             float(BuildingSpec.model_fields["floor_to_floor_m"].default)]
+    facts += [float(f.default) for f in Systems.model_fields.values()]
+    for description, _, _ in MEASURES.values():
+        facts += [float(x) for x in re.findall(r"\d+(?:\.\d+)?", description)]
+    return sorted(set(facts))
+
+
+PROMPT_FACTS = _prompt_facts()

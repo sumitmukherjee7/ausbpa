@@ -3,8 +3,12 @@
 - One code path for both providers: the ``openai`` SDK with a different ``base_url``.
 - Temperature 0 and a disk cache keyed by the full request, so re-running an evaluation
   replays earlier answers without spending free-tier quota (and works offline).
-- Rate limits: a minimum gap between calls per provider, plus the SDK's own retry with
-  back-off on HTTP 429/5xx. A quota that stays exhausted raises ``QuotaExhausted``.
+- Rate limits: a minimum gap between calls per provider. On HTTP 429 a *daily* quota
+  error moves straight to the next configured key; a per-minute limit waits for the
+  delay the provider suggests and retries. 5xx overloads get a few spaced retries. When
+  every key is exhausted, ``QuotaExhausted`` is raised.
+- Usage counts every request sent, including ones the provider rejected (HTTP 400 on a
+  tool call), so quota spend is not undercounted.
 - Assistant messages are replayed exactly as the provider sent them (minus fields the
   other side rejects). Gemini 3 needs this: tool calls carry a ``thought_signature`` that
   must come back on the next turn.
@@ -20,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -110,8 +115,9 @@ class Reply:
 
 @dataclass
 class Usage:
-    calls: int = 0
+    calls: int = 0  # every request answered from the cache or sent to the provider
     cached_calls: int = 0
+    rejected_calls: int = 0  # sent, but refused by the provider (no reply, no tokens)
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_s: float = 0.0
@@ -125,6 +131,40 @@ class Usage:
         self.latency_s += reply.latency_s
         self.by_call.append({**reply.usage, "cached": reply.cached,
                              "latency_s": round(reply.latency_s, 2)})
+
+    def add_rejected(self, latency_s: float) -> None:
+        self.calls += 1
+        self.rejected_calls += 1
+        self.latency_s += latency_s
+        self.by_call.append({"rejected": True, "latency_s": round(latency_s, 2)})
+
+
+RATE_LIMIT_RETRIES = 4  # per-minute 429s on one key before moving to the next key
+SERVER_ERROR_RETRIES = 3
+_DAILY = ("perday", "per day", "requests per day", "(rpd)")
+
+
+def _is_daily_quota(exc: Exception) -> bool:
+    text = (str(exc) + " " + json.dumps(getattr(exc, "body", None), default=str)).lower()
+    return any(marker in text for marker in _DAILY)
+
+
+def _retry_delay(exc: Exception, default: float = 20.0) -> float:
+    """The wait the provider suggests (header or body), capped at 65 s."""
+    response = getattr(exc, "response", None)
+    header = response.headers.get("retry-after") if response is not None else None
+    text = str(exc) + " " + json.dumps(getattr(exc, "body", None), default=str)
+    m = re.search(r'retryDelay"?:\s*"?(\d+(?:\.\d+)?)s', text) or re.search(
+        r"try again in (?:(\d+)m)?(\d+(?:\.\d+)?)s", text)
+    if header and header.replace(".", "", 1).isdigit():
+        delay = float(header)
+    elif m and m.re.pattern.startswith("try"):
+        delay = 60 * float(m.group(1) or 0) + float(m.group(2))
+    elif m:
+        delay = float(m.group(1))
+    else:
+        delay = default
+    return min(max(delay, 1.0), 65.0)
 
 
 _last_call: dict[str, float] = {}
@@ -152,7 +192,9 @@ def _clean_message(msg: dict[str, Any]) -> dict[str, Any]:
 
 class LLM:
     def __init__(self, provider: str = "groq", model: str | None = None,
-                 temperature: float = 0.0, use_cache: bool = True, max_retries: int = 6):
+                 temperature: float = 0.0, use_cache: bool = True, max_retries: int = 2):
+        # max_retries is the SDK's own quick retry (connection errors, brief 429/5xx);
+        # longer waits and key rotation are handled in chat()
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider!r}; choose from {list(PROVIDERS)}")
         self.provider = provider
@@ -214,6 +256,7 @@ class LLM:
 
         import openai
 
+        minute_retries = server_retries = 0
         while True:
             client = self._get_client()
             _pace(self.provider, self.spec.min_interval_s)
@@ -222,16 +265,28 @@ class LLM:
                 resp = client.chat.completions.create(**request)
                 break
             except openai.RateLimitError as exc:
+                if not _is_daily_quota(exc) and minute_retries < RATE_LIMIT_RETRIES:
+                    minute_retries += 1
+                    time.sleep(_retry_delay(exc))
+                    continue
                 if self._next_key():
+                    minute_retries = 0
                     continue
                 raise QuotaExhausted(f"{self.name}: rate limit or quota exhausted on every "
                                      f"configured key ({exc})") from exc
             except openai.BadRequestError as exc:
+                self.usage.add_rejected(time.monotonic() - start)
                 text = str(exc)
                 low = text.lower()
                 if (getattr(exc, "code", None) == "tool_use_failed" or "tool call" in low
                         or "did not call a tool" in low):
                     raise ToolCallRejected(text) from exc
+                raise LLMError(f"{self.name}: {exc}") from exc
+            except openai.InternalServerError as exc:
+                if server_retries < SERVER_ERROR_RETRIES:
+                    server_retries += 1
+                    time.sleep(10.0 * server_retries)
+                    continue
                 raise LLMError(f"{self.name}: {exc}") from exc
             except openai.APIError as exc:
                 raise LLMError(f"{self.name}: {exc}") from exc

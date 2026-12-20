@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from ..llm import LLM, LLMError, ToolCallRejected
 from . import reviewer
-from .prompts import AGENT_SYSTEM, LLM_ONLY_SYSTEM
+from .prompts import AGENT_SYSTEM, LLM_ONLY_SYSTEM, PROMPT_FACTS
 from .tools import AGENT_TOOLS, LLM_ONLY_TOOLS, STATUSES, ToolSession
 
 Mode = Literal["agent", "llm_only"]
@@ -34,6 +34,9 @@ class AgentResult(BaseModel):
     validation_errors: int
     unsupported_numbers_initial: list[float]
     unsupported_numbers_final: list[float]
+    inconsistent_fields_initial: list[str] = []  # structured fields that contradict tools
+    inconsistent_fields_final: list[str] = []
+    answer_source: str = ""  # final_answer | plain_text | ask_user ("" if no answer)
     repaired: bool
     tool_rejections: int = 0
     transcript: list[dict[str, Any]] = []  # everything after the system prompt
@@ -67,6 +70,9 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
     unsupported_initial: list[float] = []
     unsupported_final: list[float] = []
     repaired = nudged = resampled = False
+    answer_source = ""
+    inconsistent_initial: list[str] = []
+    inconsistent_final: list[str] = []
     reviews_left = 1 if (review and mode == "agent") else 0
     rejections = 0
     error = None
@@ -92,7 +98,8 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
                 # call). First nudge it; if the nudged reply is empty too, resample that
                 # same request once, bypassing the cache (forcing a named tool is not an
                 # option: Groq fails to parse gpt-oss output under a forced choice).
-                if reply.content.strip():
+                text = reply.content.strip()
+                if text:
                     messages.append(reply.message)
                 if not nudged:
                     messages.append({"role": "user", "content": (
@@ -100,50 +107,60 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
                         "message and the structured fields filled in.")})
                     nudged = True
                     continue
-                if not resampled and not reply.content.strip():
-                    resampled = True
-                    continue
+                if not text:
+                    if not resampled:
+                        resampled = True
+                        continue
+                    final = None  # nothing usable came back: no_answer, not "answered"
+                    break
+                # plain text after a nudge: accept it as the answer, but review it like any
+                # final_answer (it has no structured fields)
                 final = {"status": "answered", "message": reply.content}
-                break
-            messages.append(reply.message)
-
-            final = None
-            for tc in reply.tool_calls:
-                name = tc.get("function", {}).get("name", "")
-                args = _parse_args(tc.get("function", {}).get("arguments"))
-                if name == "final_answer":
-                    final = args
-                    result: dict = {"ok": True}
-                elif name == "assess_building" and mode == "agent":
-                    result = session.assess_building(args)
-                elif name == "ask_user" and mode == "agent":
-                    question = str(args.get("question", ""))
-                    if ask_user is None:  # no human in the loop (benchmark): stop here
-                        final = {"status": "needs_clarification", "message": question}
-                        result = {"ok": True, "answer": "(no user available)"}
+                answer_source = "plain_text"
+            else:
+                messages.append(reply.message)
+                final = None
+                for tc in reply.tool_calls:
+                    name = tc.get("function", {}).get("name", "")
+                    args = _parse_args(tc.get("function", {}).get("arguments"))
+                    if name == "final_answer":
+                        final = args
+                        answer_source = "final_answer"
+                        result: dict = {"ok": True}
+                    elif name == "assess_building" and mode == "agent":
+                        result = session.assess_building(args)
+                    elif name == "ask_user" and mode == "agent":
+                        question = str(args.get("question", ""))
+                        if ask_user is None:  # no human in the loop (benchmark): stop here
+                            final = {"status": "needs_clarification", "message": question}
+                            answer_source = "ask_user"
+                            result = {"ok": True, "answer": "(no user available)"}
+                        else:
+                            result = {"ok": True, "answer": ask_user(question)}
                     else:
-                        result = {"ok": True, "answer": ask_user(question)}
-                else:
-                    result = {"ok": False, "error": f"unknown tool {name!r}"}
-                session.record(name, args, result)
-                messages.append({"role": "tool", "tool_call_id": tc.get("id", ""),
-                                 "content": reviewer.dumps(result)})
+                        result = {"ok": False, "error": f"unknown tool {name!r}"}
+                    session.record(name, args, result)
+                    messages.append({"role": "tool", "tool_call_id": tc.get("id", ""),
+                                     "content": reviewer.dumps(result)})
+                if final is None:
+                    continue
 
-            if final is None:
-                continue
             if final.get("status") not in STATUSES:
                 final["status"] = "answered"
-            ledger = reviewer.ledger_from([system, task, *session.results])
-            extra = [final["eui_kwh_m2"]] if isinstance(final.get("eui_kwh_m2"),
-                                                       (int, float)) else []
-            bad = reviewer.unsupported_numbers(str(final.get("message", "")), ledger, extra)
+            verdict = reviewer.review(final, task, session.results, facts=PROMPT_FACTS,
+                                      check_fields=(mode == "agent"))
             if not repaired:
-                unsupported_initial = bad
-            unsupported_final = bad
-            if bad and reviews_left and final["status"] == "answered":
+                unsupported_initial = verdict.unsupported
+                inconsistent_initial = verdict.inconsistent
+            unsupported_final = verdict.unsupported
+            inconsistent_final = verdict.inconsistent
+            if verdict.problems and reviews_left and final["status"] == "answered":
                 reviews_left -= 1
                 repaired = True
-                messages.append({"role": "user", "content": reviewer.review_note(bad)})
+                if answer_source == "plain_text":
+                    messages.append({"role": "user", "content": (
+                        "Please give that answer by calling final_answer.")})
+                messages.append({"role": "user", "content": reviewer.review_note(verdict)})
                 final = None
                 continue
             break
@@ -157,7 +174,10 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
         tool_calls=session.calls, llm_calls=llm.usage.calls - calls_before,
         validation_errors=session.validation_errors,
         unsupported_numbers_initial=unsupported_initial,
-        unsupported_numbers_final=unsupported_final, repaired=repaired,
+        unsupported_numbers_final=unsupported_final,
+        inconsistent_fields_initial=inconsistent_initial,
+        inconsistent_fields_final=inconsistent_final,
+        answer_source=answer_source if final else "", repaired=repaired,
         tool_rejections=rejections, transcript=messages[1:],
         prompt_tokens=llm.usage.prompt_tokens - tokens_before[0],
         completion_tokens=llm.usage.completion_tokens - tokens_before[1],

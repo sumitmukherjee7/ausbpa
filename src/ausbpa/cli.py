@@ -5,7 +5,9 @@
                                          a DTS reference and rank retrofits; print a report
     ausbpa agent "DESCRIPTION"           let the LLM agent read a plain-language request,
                                          run the tools and answer (needs an API key in .env)
-    ausbpa bench generate | run | report benchmark: build tasks, run a model, write results
+    ausbpa bench generate | run | rescore | report
+                                         benchmark: build tasks, run a model, re-score
+                                         stored runs offline, write results
 """
 
 from __future__ import annotations
@@ -36,6 +38,12 @@ def _agent_report(result, spec: BuildingSpec) -> str:
     if result.unsupported_numbers_final:
         summary += ["_Reviewer warning: unsupported numbers remain: "
                     + ", ".join(f"{v:g}" for v in result.unsupported_numbers_final) + "_", ""]
+    if result.inconsistent_fields_final:
+        summary += ["_Reviewer warning: " + "; ".join(result.inconsistent_fields_final)
+                    + "_", ""]
+    if len(result.specs) > 1:
+        summary += [f"_The agent assessed {len(result.specs)} building variants; the tables "
+                    "below are for the last one it submitted._", ""]
     body = to_markdown(assess(spec)).split("\n")
     return "\n".join(body[:2] + summary + body[2:])
 
@@ -78,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     b_run.add_argument("--mode", default="agent", choices=["agent", "llm_only"])
     b_run.add_argument("--split", default="dev", choices=["dev", "test"])
     b_run.add_argument("--tasks", nargs="*", help="only these task IDs")
+    bench.add_parser("rescore", help="re-score stored runs offline with the current "
+                                     "reviewer and scoring (no LLM calls)")
     b_report = bench.add_parser("report", help="write results/results.md from the runs")
     b_report.add_argument("--split", default="test", choices=["dev", "test"])
     args = parser.parse_args(argv)
@@ -130,6 +140,10 @@ def main(argv: list[str] | None = None) -> int:
 
             tasks = generate()
             print(f"{len(tasks)} tasks written to {save(tasks)}")
+        elif args.bench_command == "rescore":
+            from .bench.rescore import rescore_all
+
+            rescore_all()
         elif args.bench_command == "run":
             from .bench.run import run_benchmark
 

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from ..agent import run as run_agent
+from ..agent.reviewer import REVIEWER_VERSION
 from ..llm import LLM
 from .generate import REPO_ROOT, load
 from .metrics import score
@@ -49,7 +50,8 @@ def run_benchmark(provider: str, mode: str, split: str, model: str | None = None
             break
         rec = {"id": t["id"], "type": t["type"], "split": t["split"], "provider": provider,
                "model": llm.model, "mode": mode, "result": result.model_dump(),
-               "score": score(t, result.model_dump()),
+               "score": score(t, result.model_dump()), "reviewer": REVIEWER_VERSION,
+               "calls_include_rejections": True,
                "seconds": round(time.monotonic() - start, 1)}
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
