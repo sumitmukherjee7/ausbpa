@@ -69,7 +69,7 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
     final: dict[str, Any] | None = None
     unsupported_initial: list[float] = []
     unsupported_final: list[float] = []
-    repaired = nudged = resampled = False
+    repaired = nudged = resampled = resample_next = False
     answer_source = ""
     inconsistent_initial: list[str] = []
     inconsistent_final: list[str] = []
@@ -83,7 +83,8 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
             # required tool call comes back as plain text; a text reply is nudged instead.
             try:
                 reply = llm.chat(messages, tools=tools, tool_choice="auto",
-                                 refresh=nudged and not resampled)
+                                 refresh=resample_next)
+                resample_next = False  # bypass the cache for that one request only
             except ToolCallRejected as exc:
                 rejections += 1
                 if rejections > 2:
@@ -109,7 +110,7 @@ def run(task: str, llm: LLM, mode: Mode = "agent", ask_user: AskUser | None = No
                     continue
                 if not text:
                     if not resampled:
-                        resampled = True
+                        resampled = resample_next = True
                         continue
                     final = None  # nothing usable came back: no_answer, not "answered"
                     break

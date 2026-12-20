@@ -24,16 +24,25 @@ from .generate import load
 from .metrics import score
 from .run import RUNS_DIR, read_runs
 
+NUDGE_PREFIX = "Please call the final_answer tool now"
+
 
 def _finals(transcript: list[dict]) -> list[tuple[dict, list]]:
-    """Every final_answer call in order, with the tool results available at that point."""
-    out, results = [], []
+    """Every answer in order, with the tool results available at that point: each
+    final_answer call, and (as the agent loop does) plain text sent after the nudge."""
+    out, results, nudged = [], [], False
     for m in transcript:
-        if m.get("role") == "tool":
+        role = m.get("role")
+        if role == "tool":
             try:
                 results.append(json.loads(m.get("content") or "{}"))
             except json.JSONDecodeError:
                 results.append({})
+        elif role == "user" and str(m.get("content", "")).startswith(NUDGE_PREFIX):
+            nudged = True
+        elif role == "assistant" and nudged and not m.get("tool_calls") \
+                and str(m.get("content") or "").strip():
+            out.append(({"status": "answered", "message": m["content"]}, list(results)))
         for tc in m.get("tool_calls") or []:
             if tc.get("function", {}).get("name") == "final_answer":
                 try:

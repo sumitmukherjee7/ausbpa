@@ -49,5 +49,5 @@
 - **Exact spec extraction**: the agent's submitted building matches the task's building in every field (answerable tasks only).
 - **Fields contradicting tools** (agent only): structured answer fields (EUI, compliance verdict, failed clauses, best retrofit) that disagree with the latest tool result.
 - **LLM calls / task** includes requests the provider rejected (HTTP 400 on a tool call).
-- Reviewer: counts use reviewer v2 (agent/reviewer.py). Runs generated under v1 were re-scored offline from their stored transcripts with `ausbpa bench rescore`; the answers themselves were not regenerated, and the repair round was not re-run.
+- Reviewer: counts use reviewer v2 (agent/reviewer.py). Runs generated under v1 were re-scored offline from their stored transcripts with `ausbpa bench rescore`; the answers themselves were not regenerated, and the repair round was not re-run. Still on reviewer v1 (saved before transcripts were stored, so they cannot be re-scored): groq_agent_dev.
 - Each configuration was run once at temperature 0. Small sample: treat differences of one or two tasks as noise.

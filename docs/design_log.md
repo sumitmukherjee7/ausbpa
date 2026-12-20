@@ -292,7 +292,9 @@ code and the stored run logs before anything was changed.
 **Re-scoring:** stored runs were re-scored offline with reviewer v2 (`ausbpa bench
 rescore`), with no LLM calls. No task outcome changed.
 - Both agents: 0 unsupported numbers and 0 field contradictions.
-- Baselines: 3.3 (Gemini) and 4.9 (gpt-oss) unsourced numbers per answer.
+- Baselines: 3.4 (Gemini) and 4.9 (gpt-oss) unsourced numbers per answer. (A follow-up
+  tightening, which checks small numbers written as "R5" or after a metric name such as
+  "COP 5", found one more in the Gemini baseline: 3.3 → 3.4.)
 - The answers themselves were not regenerated, and the repair round was not re-run.
 
 ## Known limitations (v1)

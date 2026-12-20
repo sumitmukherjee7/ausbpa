@@ -15,7 +15,7 @@
 
 | Model | Mode | Energy median error | Compliance verdict | Unsupported numbers per answer | Answers with unsupported numbers | Answers with fields contradicting tools | Exact spec extraction | LLM calls / task | Tokens / task |
 |---|---|---|---|---|---|---|---|---|---|
-| gemini: gemini-3.5-flash | LLM only (A0) | 13% | 75% | 3.3 | 91% | – | – | 1.0 | 1549 |
+| gemini: gemini-3.5-flash | LLM only (A0) | 13% | 75% | 3.4 | 91% | – | – | 1.0 | 1549 |
 | gemini: gemini-3.5-flash | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 100% | 1.7 | 5458 |
 | groq: openai/gpt-oss-120b | LLM only (A0) | 146% | 50% | 4.9 | 100% | – | – | 1.1 | 2540 |
 | groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 91% | 2.6 | 8206 |

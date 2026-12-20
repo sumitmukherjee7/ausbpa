@@ -15,12 +15,15 @@ Two checks (reviewer v2):
      source; unsigned numbers are compared by magnitude (a sign expressed in words, such
      as "saves" or "increases", is not checked).
    - Clause identifiers ("J4D6(1)", "S37C3", "Specification 37") and unit tokens ("m2",
-     "CO2") are not numbers. Whole numbers 0-10 with no unit after them are skipped
-     because they are almost always counts ("3 storeys", "zone 5").
+     "CO2") are not numbers. Whole numbers 0-10 are skipped as counts ("3 storeys",
+     "zone 5") unless a unit follows them ("7 kWh"), they are written as "R5"/"U2", or
+     a metric name comes just before them ("EUI 8", "COP 5", "SHGC 0").
 2. **Field consistency** (agent mode). Structured answer fields must agree with the latest
    tool result of the matching analysis: ``eui_kwh_m2`` with the simulated EUI,
-   ``ncc_fabric_compliant`` and ``failed_clauses`` with the NCC checks, ``best_retrofit``
-   with the top-ranked measure (ties within 1% allowed). A field given without the
+   ``ncc_fabric_compliant`` and ``failed_clauses`` with the NCC checks (a "not compliant"
+   verdict without the failed clauses is flagged as incomplete), ``best_retrofit`` with
+   the top-ranked measure (measures within ``retrofit.NEAR_TIE`` of the best saving, the
+   same tolerance the benchmark scores with, count as tied). A field given without the
    analysis that would support it is flagged too.
 
 Reviewer v1 (used while the benchmark answers were generated) put the whole system prompt
@@ -36,6 +39,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..retrofit import NEAR_TIE
+
 REVIEWER_VERSION = "v2"
 
 _CLAUSE = re.compile(r"\b(?:Table\s+)?[A-Z]{1,2}\d+[A-Z]\d+[a-z]?(?:\(\d+\))*(?:\([a-z]\))?")
@@ -44,6 +49,8 @@ _DIGITS = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _SIGNS = "-−+"  # ASCII hyphen-minus, Unicode minus, plus (an en dash is a range, not a sign)
 _PERCENT = re.compile(r"\s?(?:%|per ?cent)", re.IGNORECASE)
 _MEGA = re.compile(r"\s?(?:MWh|MW\b)")
+_METRIC_BEFORE = re.compile(r"(?:EUI|COP|EER|SHGC|WWR|R-?value|U-?value)\W{0,12}$",
+                            re.IGNORECASE)
 _UNIT = re.compile(r"\s?(?:%|per ?cent|kWh|MWh|kW|W\b|W/|GJ|t\b|tCO|kg|m2|m²|m\b|°C|K\b)",
                    re.IGNORECASE)
 
@@ -65,17 +72,21 @@ def _numbers(text: str) -> list[Number]:
         prev = text[start - 1] if start else ""
         before = text[start - 2] if start >= 2 else ""
         sign = ""
+        prefixed = False
         if prev and (prev.isalnum() or prev in "._,"):
             # glued to a letter or digit: only "R3.7" / "U2.0" style values count
             if not (prev in "RU" and not before.isalnum()):
                 continue
+            prefixed = True
         elif prev and prev in _SIGNS and (not before or before.isspace() or before in "(=:["):
             sign = prev
         value = float(m.group().replace(",", ""))
         follow = text[m.end():m.end() + 14]
+        metric = prefixed or bool(_METRIC_BEFORE.search(text[max(0, start - 24):start]))
         out.append(Number(value=-value if sign in "-−" and sign else value,
                           signed=bool(sign), percent=bool(_PERCENT.match(follow)),
-                          mega=bool(_MEGA.match(follow)), has_unit=bool(_UNIT.match(follow))))
+                          mega=bool(_MEGA.match(follow)),
+                          has_unit=metric or bool(_UNIT.match(follow))))
     return out
 
 
@@ -175,6 +186,8 @@ def field_issues(final: dict, tool_results: Iterable[Any]) -> list[str]:
         elif compliant != (c["overall"] == "pass"):
             issues.append(f"ncc_fabric_compliant is {compliant}, but the NCC checks returned "
                           f"overall '{c['overall']}'")
+        elif compliant is False and clauses is None:
+            issues.append("ncc_fabric_compliant is false, but failed_clauses is missing")
     if isinstance(clauses, list) and (clauses or isinstance(compliant, bool)):
         if c is None:
             if clauses:
@@ -194,7 +207,7 @@ def field_issues(final: dict, tool_results: Iterable[Any]) -> list[str]:
         else:
             top = max(m["saving_kwh"] for m in ranked)
             ok = {m["measure"] for m in ranked
-                  if m["saving_kwh"] >= top - max(1.0, 0.01 * abs(top))}
+                  if m["saving_kwh"] >= top - max(1.0, (1 - NEAR_TIE) * abs(top))}
             if best not in ok:
                 issues.append(f"best_retrofit is '{best}', but the largest saving is from "
                               f"{sorted(ok)}")

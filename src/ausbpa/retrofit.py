@@ -14,6 +14,10 @@ from pydantic import BaseModel
 from .simulate import SimResult, simulate_many
 from .spec import BuildingSpec
 
+# Two measures whose savings are this close count as tied for "largest saving": used both by
+# the benchmark's scoring and by the agent's reviewer, so they agree.
+NEAR_TIE = 0.95  # a saving of at least 95% of the best saving
+
 
 class Measure(BaseModel):
     key: str
@@ -79,8 +83,9 @@ def rank(measures: list[Measure], baseline: SimResult,
     ranked = [
         RetrofitResult(
             key=m.key, description=m.description, eui_kwh_m2=r.eui_kwh_m2,
-            saving_kwh=round(base_kwh - r.electricity_kwh.total, 1),
-            saving_pct=round(100 * (base_kwh - r.electricity_kwh.total) / base_kwh, 1))
+            # "+ 0.0" turns a rounded -0.0 into 0.0
+            saving_kwh=round(base_kwh - r.electricity_kwh.total, 1) + 0.0,
+            saving_pct=round(100 * (base_kwh - r.electricity_kwh.total) / base_kwh, 1) + 0.0)
         for m, r in zip(measures, variant_results, strict=True)
     ]
     return sorted(ranked, key=lambda x: x.saving_kwh, reverse=True)

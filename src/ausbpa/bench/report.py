@@ -106,6 +106,8 @@ def build(split: str = "test") -> str:
                 cells.append(("✓ " if r["score"]["success"] else "✗ ") + shown)
             out.append(f"| {t['id']} | {t['type']} | {want} | " + " | ".join(cells) + " |")
 
+    v1_runs = [p.stem for p in sorted(RUNS_DIR.glob(f"*_{split}.jsonl"))
+               if any(r.get("reviewer", "v1") == "v1" for r in read_runs(p))]
     out += [
         "", "## How to read this", "",
         "- **Success**:",
@@ -126,7 +128,9 @@ def build(split: str = "test") -> str:
         "call).",
         "- Reviewer: counts use reviewer v2 (agent/reviewer.py). Runs generated under v1 "
         "were re-scored offline from their stored transcripts with `ausbpa bench rescore`; "
-        "the answers themselves were not regenerated, and the repair round was not re-run.",
+        "the answers themselves were not regenerated, and the repair round was not re-run."
+        + (" Still on reviewer v1 (saved before transcripts were stored, so they cannot "
+           "be re-scored): " + ", ".join(v1_runs) + "." if v1_runs else ""),
         "- Each configuration was run once at temperature 0. Small sample: treat "
         "differences of one or two tasks as noise.",
         "",

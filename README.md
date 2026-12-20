@@ -30,8 +30,9 @@ plain-language request
         └── retrofit ranking (6 measures, each simulated)
         │
         ▼
-  final_answer ── provenance reviewer: every number must match a tool result or the request
-        │          (one repair round if not)
+  final_answer ── reviewer: every number must match a tool result, the request or a stated
+        │          prompt fact (defaults, limits), and the structured fields must agree with
+        │          the tool results (one repair round if not)
         ▼
   answer + Markdown/DOCX report
 ```
@@ -46,7 +47,7 @@ LLM. Full tables and per-task outcomes are in [results/results.md](results/resul
 
 | Gemini 3.5 Flash (test split) | Tasks correct | Energy: median error | Compliance verdict | Numbers with no source, per answer |
 |---|---|---|---|---|
-| LLM only | 7 / 15 (47%) | 13% | 75% | 3.3 |
+| LLM only | 7 / 15 (47%) | 13% | 75% | 3.4 |
 | **Agent** | **15 / 15 (100%)** | **0%** | **100%** | **0** |
 
 The open-weight `gpt-oss-120b` (Groq) shows the same pattern more sharply. On its own it

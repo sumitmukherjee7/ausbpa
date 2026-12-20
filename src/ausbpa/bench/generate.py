@@ -21,14 +21,13 @@ from pathlib import Path
 
 from ..compliance import check_compliance
 from ..locations import LOCATIONS
-from ..retrofit import rank_retrofits
+from ..retrofit import NEAR_TIE, rank_retrofits
 from ..simulate import simulate_many
 from ..spec import FACADES, BuildingSpec
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 TASKS_PATH = REPO_ROOT / "benchmark" / "tasks_v1.jsonl"
 SEED = 2026
-NEAR_TIE = 0.95  # a measure saving >= 95% of the best saving also counts as correct
 
 GLAZING = [(5.8, 0.70), (5.4, 0.45), (4.0, 0.55), (3.2, 0.40), (2.7, 0.35), (2.0, 0.25),
            (1.8, 0.30)]

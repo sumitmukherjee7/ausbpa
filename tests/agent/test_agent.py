@@ -375,3 +375,55 @@ def test_rejected_requests_count_as_calls(monkeypatch):
     except ToolCallRejected:
         pass
     assert llm.usage.calls == 1 and llm.usage.rejected_calls == 1
+
+
+def test_reviewer_checks_prefixed_and_named_small_numbers():
+    assert unsupported_numbers("a 3-storey office in zone 5", set()) == []
+    assert unsupported_numbers("roof R5 and EUI 8", set()) == [5.0, 8.0]
+    assert unsupported_numbers("heat pump COP 5", set()) == [5.0]
+    assert unsupported_numbers("roof R5", {5.0}) == []
+
+
+def test_non_compliant_verdict_needs_its_failed_clauses():
+    from ausbpa.agent.reviewer import field_issues
+
+    checks = {"overall": "fail", "checks": [{"clause": "J4D4(1)", "status": "fail"}]}
+    issues = field_issues({"ncc_fabric_compliant": False}, [{"ok": True, "ncc_compliance": checks}])
+    assert issues == ["ncc_fabric_compliant is false, but failed_clauses is missing"]
+
+
+def test_reviewer_tie_tolerance_matches_the_benchmark():
+    from ausbpa.agent.reviewer import field_issues
+    from ausbpa.retrofit import NEAR_TIE
+
+    ranked = [{"measure": "led_lighting", "saving_kwh": 100.0},
+              {"measure": "cool_roof", "saving_kwh": 100.0 * NEAR_TIE + 0.5}]
+    assert field_issues({"best_retrofit": "cool_roof"}, [{"ok": True, "retrofits": ranked}]) == []
+
+
+def test_cache_is_bypassed_only_for_the_resampled_request():
+    """After a nudge, later calls must still use the cache (replays cost no quota)."""
+    llm = FakeLLM([[assess_call(RAW_SPEC)], [], [assess_call(RAW_SPEC)],
+                   [("final_answer", {"status": "answered", "message": "Fails J4D4(1)."})]])
+    run(TASK, llm)
+    assert getattr(llm, "refreshes", 0) == 0  # nudged, but never resampled
+    llm = FakeLLM([[assess_call(RAW_SPEC)], [], [],
+                   [("final_answer", {"status": "answered", "message": "Fails J4D4(1)."})]])
+    run(TASK, llm)
+    assert llm.refreshes == 1  # exactly the one resample
+
+
+def test_rescore_sees_plain_text_answers():
+    import inspect
+
+    import ausbpa.agent.loop as loop_module
+    from ausbpa.bench.rescore import NUDGE_PREFIX, _finals
+
+    # the prefix must still match the nudge message the loop sends
+    assert NUDGE_PREFIX in inspect.getsource(loop_module)
+    transcript = [{"role": "user", "content": "task"},
+                  {"role": "assistant", "content": "thinking out loud"},  # before nudge
+                  {"role": "user", "content": NUDGE_PREFIX + ", with ..."},
+                  {"role": "assistant", "content": "The EUI is 77 kWh/m2."}]
+    finals = _finals(transcript)
+    assert [a["message"] for a, _ in finals] == ["The EUI is 77 kWh/m2."]
