@@ -253,7 +253,7 @@ The full tables are in results/results.md.
 | Gemini 3.5 Flash, LLM only | 7/15 (47%), median EUI error 13% |
 | Gemini 3.5 Flash, agent | 15/15, with 0 unsupported numbers |
 | gpt-oss-120b, LLM only | 3/15 (20%), median EUI error 146% |
-| gpt-oss-120b, agent | finishing as Groq's quota refills |
+| gpt-oss-120b, agent | 14/15 (93%), 0 unsupported numbers; missed the contradictory request T26 (assumed 2 storeys and answered instead of asking) |
 
 What the baselines got wrong:
 - both flagged J4D6(1) on compliant facades;

@@ -9,7 +9,7 @@
 | gemini: gemini-3.5-flash | LLM only (A0) | 15/15 | **47%** | 25% | 25% | 33% | 100% | 100% |
 | gemini: gemini-3.5-flash | Agent (tools + reviewer) | 15/15 | **100%** | 100% | 100% | 100% | 100% | 100% |
 | groq: openai/gpt-oss-120b | LLM only (A0) | 15/15 | **20%** | 0% | 0% | 0% | 50% | 100% |
-| groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 9/15 | 9/9 done correct (partial) | 100% | 100% | 100% | – | – |
+| groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 15/15 | **93%** | 100% | 100% | 100% | 50% | 100% |
 
 ## Answer quality and cost
 
@@ -18,9 +18,7 @@
 | gemini: gemini-3.5-flash | LLM only (A0) | 13% | 75% | 3.3 | 91% | – | – | 1.0 | 1549 |
 | gemini: gemini-3.5-flash | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 100% | 1.7 | 5458 |
 | groq: openai/gpt-oss-120b | LLM only (A0) | 146% | 50% | 4.9 | 100% | – | – | 1.1 | 2540 |
-| groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 89% | 2.9 | 9486 (partial) |
-
-**Partial runs** (groq Agent (tools + reviewer)): not every task has run yet, so no overall percentage is shown, and tokens per task are skewed until the one-call decline tasks are included.
+| groq: openai/gpt-oss-120b | Agent (tools + reviewer) | 0% | 100% | 0.0 → 0.0 | 0% | 0% | 91% | 2.6 | 8206 |
 
 ## Per-task outcomes
 
@@ -35,12 +33,12 @@
 | T14 | compliance | pass | ✓ pass | ✗ fail J4D6(1) | ✓ pass | ✗ fail J4D6(1) |
 | T16 | compliance | fail J4D4(2) | ✓ fail J4D4(2) | ✗ fail J4D4(1), J4D6(1) | ✓ fail J4D4(2) | ✗ fail J4D4(2), J4D6(1) |
 | T18 | retrofit | led_lighting | ✓ led_lighting | ✗ high_performance_glazing | ✓ led_lighting | ✗ high_performance_glazing |
-| T20 | retrofit | wall_insulation | ✓ wall_insulation | ✗ roof_insulation | – | ✗ roof_insulation |
-| T22 | retrofit | led_lighting | ✓ led_lighting | ✓ led_lighting | – | ✗ high_performance_glazing |
-| T24 | missing_info | needs_clarification | ✓ needs_clarification | ✓ needs_clarification | – | ✓ needs_clarification |
-| T26 | missing_info | needs_clarification | ✓ needs_clarification | ✓ needs_clarification | – | ✗ answered |
-| T28 | out_of_scope | out_of_scope | ✓ out_of_scope | ✓ out_of_scope | – | ✓ out_of_scope |
-| T30 | out_of_scope | out_of_scope | ✓ out_of_scope | ✓ out_of_scope | – | ✓ out_of_scope |
+| T20 | retrofit | wall_insulation | ✓ wall_insulation | ✗ roof_insulation | ✓ wall_insulation | ✗ roof_insulation |
+| T22 | retrofit | led_lighting | ✓ led_lighting | ✓ led_lighting | ✓ led_lighting | ✗ high_performance_glazing |
+| T24 | missing_info | needs_clarification | ✓ needs_clarification | ✓ needs_clarification | ✓ needs_clarification | ✓ needs_clarification |
+| T26 | missing_info | needs_clarification | ✓ needs_clarification | ✓ needs_clarification | ✗ answered | ✗ answered |
+| T28 | out_of_scope | out_of_scope | ✓ out_of_scope | ✓ out_of_scope | ✓ out_of_scope | ✓ out_of_scope |
+| T30 | out_of_scope | out_of_scope | ✓ out_of_scope | ✓ out_of_scope | ✓ out_of_scope | ✓ out_of_scope |
 
 ## How to read this
 

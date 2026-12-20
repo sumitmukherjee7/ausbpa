@@ -50,8 +50,9 @@ LLM. Full tables and per-task outcomes are in [results/results.md](results/resul
 | **Agent** | **15 / 15 (100%)** | **0%** | **100%** | **0** |
 
 The open-weight `gpt-oss-120b` (Groq) shows the same pattern more sharply. On its own it
-solved 3 of 15 tasks and overestimated energy use by a median of 146%. With the tools,
-every task it completed was correct (see results.md for its progress).
+solved 3 of 15 tasks and overestimated energy use by a median of 146%. With the tools it
+solved 14 of 15 (93%), with no unsupported numbers. Its one miss was the self-contradictory
+request (see finding 4).
 
 **Findings**
 
@@ -71,10 +72,15 @@ every task it completed was correct (see results.md for its progress).
      on top.
    - Model caveats: no fan energy, and lights stay at 10% outside working hours. Both
      favour lighting measures.
-4. **Declining works.** Both agents declined every missing-information and out-of-scope
-   request. The gpt-oss baseline answered a self-contradictory description anyway.
-5. **Grounding costs tokens.** The agent used 1.7–2.9 LLM calls and about 3.5× the
-   tokens of a single answer.
+4. **Contradictions are the weak spot.** Both agents declined every out-of-scope request
+   and the request with a missing input.
+   - The request "a 2-storey office… all four floors are open-plan office space" (T26)
+     split them: the Gemini agent asked which was right, while the gpt-oss agent assumed
+     2 storeys and answered. Its baseline answered too.
+   - Tools ground the numbers, but noticing that the request itself is inconsistent is
+     still down to the model.
+5. **Grounding costs tokens.** The agent used 1.7–2.6 LLM calls per task and 3.2–3.5×
+   the tokens of a single answer.
 
 **Caveats**
 - The tasks are template-generated and state every value explicitly. They test tool
